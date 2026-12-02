@@ -12,5 +12,7 @@
   "mokaPotRecipesEnabled": true,
   "switchStepsEnabled": true,
   "bagLevelsEnabled": true,
-  "gearTagsEnabled": true
+  "gearTagsEnabled": true,
+  "batchBrewRecipesEnabled": false,
+  "aeroPressRecipesEnabled": false
 }

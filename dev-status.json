@@ -13,5 +13,7 @@
   "switchStepsEnabled": true,
   "bagLevelsEnabled": true,
   "gearTagsEnabled": true,
-  "spotsEnabled": true
+  "spotsEnabled": true,
+  "batchBrewRecipesEnabled": false,
+  "aeroPressRecipesEnabled": false
 }
