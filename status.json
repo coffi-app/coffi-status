@@ -13,6 +13,8 @@
   "switchStepsEnabled": true,
   "bagLevelsEnabled": true,
   "gearTagsEnabled": true,
+  "yearInCoffiEnabled": false,
+  "yearInCoffiCutoff": "2026-12-04",
   "firstYearOffer": {
     "proOffering": "black_friday",
     "hours": 24

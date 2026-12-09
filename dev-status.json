@@ -13,5 +13,7 @@
   "switchStepsEnabled": true,
   "bagLevelsEnabled": true,
   "gearTagsEnabled": true,
-  "spotsEnabled": true
+  "spotsEnabled": true,
+  "yearInCoffiEnabled": true,
+  "yearInCoffiCutoff": "2026-12-04"
 }
