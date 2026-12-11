@@ -11,12 +11,24 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
+# Only the fields given on the command line change. Every other key in the
+# status file (feature switches such as marketplaceEnabled, paywallEnabled,
+# coffeeSubscriptionEnabled, ...) is kept exactly as it is: see
+# scripts/set_status.py, which does the write and refuses to drop or alter
+# anything it was not asked to change.
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SET_STATUS="$SCRIPT_DIR/scripts/set_status.py"
+
 # Default values
 ENVIRONMENT=""
+SET_ARGS=()
 MAINTENANCE=""
 MESSAGE=""
 VERSION=""
 UPDATE_MESSAGE=""
+UPDATE_MESSAGE_GIVEN=false
+NO_COMMIT=false
 
 # Function to display usage
 usage() {
@@ -27,7 +39,10 @@ usage() {
     echo "  --message \"text\"            Set maintenance message (use \"\" for null)"
     echo "  --version \"x.y.z\"           Set minimum version"
     echo "  --update-message \"text\"     Set update message (use \"\" for null)"
+    echo "  --no-commit                 Write the file only; do not offer to commit and push"
     echo "  --help                      Show this help message"
+    echo ""
+    echo "Fields you do not pass are left as they are; all other keys are kept."
     echo ""
     echo "Examples:"
     echo "  $0 prod --maintenance true --message \"Scheduled maintenance\""
@@ -53,24 +68,39 @@ fi
 while [[ $# -gt 0 ]]; do
     case $1 in
         --maintenance)
-            MAINTENANCE="$2"
+            MAINTENANCE="${2-}"
             if [ "$MAINTENANCE" != "true" ] && [ "$MAINTENANCE" != "false" ]; then
                 echo -e "${RED}Error: --maintenance must be 'true' or 'false'${NC}"
                 exit 1
             fi
+            SET_ARGS+=(--maintenance "$MAINTENANCE")
             shift 2
             ;;
         --message)
+            [ $# -ge 2 ] || { echo -e "${RED}Error: --message needs a value${NC}"; exit 1; }
             MESSAGE="$2"
+            SET_ARGS+=(--message "$MESSAGE")
             shift 2
             ;;
         --version)
-            VERSION="$2"
+            VERSION="${2-}"
+            if [ -z "$VERSION" ]; then
+                echo -e "${RED}Error: --version needs a value${NC}"
+                exit 1
+            fi
+            SET_ARGS+=(--minimum-version "$VERSION")
             shift 2
             ;;
         --update-message)
+            [ $# -ge 2 ] || { echo -e "${RED}Error: --update-message needs a value${NC}"; exit 1; }
             UPDATE_MESSAGE="$2"
+            UPDATE_MESSAGE_GIVEN=true
+            SET_ARGS+=(--update-message "$UPDATE_MESSAGE")
             shift 2
+            ;;
+        --no-commit)
+            NO_COMMIT=true
+            shift
             ;;
         --help)
             usage
@@ -95,60 +125,29 @@ if [ ! -f "$STATUS_FILE" ]; then
     exit 1
 fi
 
-# Get current values
-CURRENT_MAINTENANCE=$(python3 -c "import json; print(json.load(open('$STATUS_FILE'))['maintenance'])" | tr '[:upper:]' '[:lower:]')
-CURRENT_MESSAGE=$(python3 -c "import json; m=json.load(open('$STATUS_FILE')).get('message'); print(m if m else '')")
-CURRENT_VERSION=$(python3 -c "import json; print(json.load(open('$STATUS_FILE'))['minimumVersion'])")
-CURRENT_UPDATE_MESSAGE=$(python3 -c "import json; m=json.load(open('$STATUS_FILE')).get('updateMessage'); print(m if m else '')")
-
-# Use current values if not specified
-if [ -z "$MAINTENANCE" ]; then
-    MAINTENANCE=$CURRENT_MAINTENANCE
+if [ ! -f "$SET_STATUS" ]; then
+    echo -e "${RED}Error: $SET_STATUS not found${NC}"
+    exit 1
 fi
 
-if [ -z "$VERSION" ]; then
-    VERSION=$CURRENT_VERSION
+CURRENT_VERSION=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['minimumVersion'])" "$STATUS_FILE")
+
+# Change only the given fields (and `updated`). set_status.py checks the
+# result and leaves the file untouched if anything would be lost.
+if ! NEW_JSON=$(python3 "$SET_STATUS" "$STATUS_FILE" ${SET_ARGS[@]+"${SET_ARGS[@]}"}); then
+    echo -e "${RED}Error: $STATUS_FILE was not changed${NC}"
+    exit 1
 fi
 
-# Handle messages (empty string means keep current, but we can explicitly set to null)
-if [ -z "$MESSAGE" ] && [ $# -eq 0 ]; then
-    MESSAGE="$CURRENT_MESSAGE"
-fi
-
-if [ -z "$UPDATE_MESSAGE" ] && [ $# -eq 0 ]; then
-    UPDATE_MESSAGE="$CURRENT_UPDATE_MESSAGE"
-fi
-
-# Convert messages to JSON format
-if [ -z "$MESSAGE" ] || [ "$MESSAGE" = "null" ]; then
-    MESSAGE_JSON="null"
-else
-    # Escape quotes in message
-    MESSAGE_ESCAPED=$(echo "$MESSAGE" | sed 's/"/\\"/g')
-    MESSAGE_JSON="\"$MESSAGE_ESCAPED\""
-fi
-
-if [ -z "$UPDATE_MESSAGE" ] || [ "$UPDATE_MESSAGE" = "null" ]; then
-    UPDATE_MESSAGE_JSON="null"
-else
-    # Escape quotes in update message
-    UPDATE_MESSAGE_ESCAPED=$(echo "$UPDATE_MESSAGE" | sed 's/"/\\"/g')
-    UPDATE_MESSAGE_JSON="\"$UPDATE_MESSAGE_ESCAPED\""
-fi
-
-# Get current timestamp
-TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-
-# Create the new JSON
-cat > "$STATUS_FILE" << EOF
-{
-  "maintenance": $MAINTENANCE,
-  "message": $MESSAGE_JSON,
-  "minimumVersion": "$VERSION",
-  "updateMessage": $UPDATE_MESSAGE_JSON,
-  "updated": "$TIMESTAMP"
+# Read back what was written, for the summary and the commit message
+read_field() {
+    python3 -c "import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print(json.dumps(v) if not isinstance(v, str) else v)" "$STATUS_FILE" "$1"
 }
-EOF
+MAINTENANCE=$(read_field maintenance)
+MESSAGE=$(read_field message)
+VERSION=$(read_field minimumVersion)
+UPDATE_MESSAGE=$(read_field updateMessage)
+TIMESTAMP=$(read_field updated)
 
 # Display the update
 echo -e "${GREEN}✓ Updated $STATUS_FILE${NC}"
@@ -156,11 +155,19 @@ echo ""
 echo "New status:"
 echo -e "${YELLOW}Environment:${NC} $ENVIRONMENT"
 echo -e "${YELLOW}Maintenance:${NC} $MAINTENANCE"
-echo -e "${YELLOW}Message:${NC} $MESSAGE_JSON"
+echo -e "${YELLOW}Message:${NC} $MESSAGE"
 echo -e "${YELLOW}Min Version:${NC} $VERSION"
-echo -e "${YELLOW}Update Message:${NC} $UPDATE_MESSAGE_JSON"
+echo -e "${YELLOW}Update Message:${NC} $UPDATE_MESSAGE"
 echo -e "${YELLOW}Updated:${NC} $TIMESTAMP"
 echo ""
+echo "Full file:"
+echo "$NEW_JSON"
+echo ""
+
+if [ "$NO_COMMIT" = true ]; then
+    echo -e "${YELLOW}Changes saved locally (--no-commit)${NC}"
+    exit 0
+fi
 
 # Ask if user wants to commit and push
 read -p "Do you want to commit and push these changes? (y/n) " -n 1 -r
@@ -171,12 +178,12 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     
     if [ "$MAINTENANCE" = "true" ]; then
         COMMIT_MSG="$COMMIT_MSG Enable maintenance"
-        if [ "$MESSAGE_JSON" != "null" ]; then
+        if [ "$MESSAGE" != "null" ]; then
             COMMIT_MSG="$COMMIT_MSG - $MESSAGE"
         fi
-    elif [ "$VERSION" != "$CURRENT_VERSION" ] || [ "$UPDATE_MESSAGE_JSON" != "null" ]; then
+    elif [ "$VERSION" != "$CURRENT_VERSION" ] || [ "$UPDATE_MESSAGE_GIVEN" = true ]; then
         COMMIT_MSG="$COMMIT_MSG Update minimum version to $VERSION"
-        if [ "$UPDATE_MESSAGE_JSON" != "null" ]; then
+        if [ "$UPDATE_MESSAGE" != "null" ]; then
             COMMIT_MSG="$COMMIT_MSG - $UPDATE_MESSAGE"
         fi
     else
