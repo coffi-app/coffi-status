@@ -18,10 +18,19 @@ coffi-status/
 ├── dev-status.json      # Development environment status file
 ├── README.md           # This file
 ├── update-status.sh    # Script to update status files
+├── scripts/
+│   └── set_status.py   # Does the actual write for the script and the workflow
+├── tests/
+│   └── test-update-status.sh  # Runs the tools on copies; checks no key is lost
 └── .github/
     └── workflows/
-        └── deploy.yml  # GitHub Actions deployment workflow
+        └── update-status.yml  # Manual "Update Status" workflow (status.json only)
 ```
+
+The status files also hold the apps' feature switches (`marketplaceEnabled`,
+`coffeeSubscriptionEnabled`, `paywallEnabled`, `versionsToForcePaywall`,
+`firstYearOffer`, recipe switches, ...). The schema below shows only the
+maintenance and version fields; every tool here keeps all the other keys.
 
 ## Status JSON Schema
 
@@ -87,7 +96,11 @@ The Flutter app determines which URL to use based on the `MAINTENANCE_URL` envir
 ### Recommended Update Process
 
 #### Option 1: Using the Helper Script (Preferred)
-The script helps format the JSON correctly but still requires manual commit:
+Run it from the repository root. It changes only the fields you pass, sets
+`updated`, and keeps every other key (all feature switches) with its value and
+position. It refuses to write, and leaves the file as it was, if the result
+would not be valid JSON or would lose or alter a key you did not ask to change.
+Needs only the `python3` that macOS ships.
 
 ```bash
 # Update status file
@@ -95,7 +108,25 @@ The script helps format the JSON correctly but still requires manual commit:
 
 # When prompted "Do you want to commit and push these changes?", answer 'y'
 # The script will create a commit with a descriptive message
+# (pass --no-commit to only write the file and review it with git diff)
 ```
+
+`--message ""` and `--update-message ""` set that field to `null`; a flag you
+leave out keeps its current value.
+
+#### Option 1b: GitHub Actions "Update Status" workflow
+Actions → Update Status → Run workflow. It edits `status.json` (production
+only) the same way, through `scripts/set_status.py`, and pushes to `main`.
+Inputs left at `keep` or empty keep their current value; a message of `null`
+clears it.
+
+#### Testing the tools
+```bash
+./tests/test-update-status.sh
+```
+Runs the script and the helper on copies of both status files in a temporary
+directory (no commit, no push possible) and checks that every other key
+survives unchanged.
 
 #### Option 2: Manual Update
 1. Edit `status.json` or `dev-status.json` directly
