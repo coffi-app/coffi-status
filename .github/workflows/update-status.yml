@@ -1,67 +1,69 @@
 name: Update Status
 
+# Changes only the fields you fill in, plus `updated`, in status.json.
+# Every other key (feature switches such as marketplaceEnabled, paywallEnabled,
+# coffeeSubscriptionEnabled, ...) is kept as it is: scripts/set_status.py does
+# the write and refuses to drop or alter anything it was not asked to change.
+
 on:
   workflow_dispatch:
     inputs:
       maintenance:
-        description: 'Maintenance mode (true/false)'
+        description: 'Maintenance mode (keep = leave as it is)'
         required: true
-        default: 'false'
+        default: 'keep'
         type: choice
         options:
+          - 'keep'
           - 'true'
           - 'false'
       message:
-        description: 'Status message (leave empty for null)'
+        description: 'Maintenance message (empty = leave as it is, null = clear)'
         required: false
         type: string
       minimumVersion:
-        description: 'Minimum app version'
-        required: true
-        default: '1.0.0'
+        description: 'Minimum app version (empty = leave as it is)'
+        required: false
         type: string
 
 jobs:
   update-status:
     runs-on: ubuntu-latest
-    
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        
+
       - name: Update status.json
+        env:
+          MAINTENANCE: ${{ github.event.inputs.maintenance }}
+          MESSAGE: ${{ github.event.inputs.message }}
+          MIN_VERSION: ${{ github.event.inputs.minimumVersion }}
         run: |
-          # Parse inputs
-          MAINTENANCE="${{ github.event.inputs.maintenance }}"
-          MESSAGE="${{ github.event.inputs.message }}"
-          MIN_VERSION="${{ github.event.inputs.minimumVersion }}"
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          
-          # Handle empty message
-          if [ -z "$MESSAGE" ]; then
-            MESSAGE_JSON="null"
-          else
-            MESSAGE_JSON="\"$MESSAGE\""
+          ARGS=()
+          if [ "$MAINTENANCE" != "keep" ]; then
+            ARGS+=(--maintenance "$MAINTENANCE")
           fi
-          
-          # Create updated status.json
-          cat > status.json << EOF
-          {
-            "maintenance": $MAINTENANCE,
-            "message": $MESSAGE_JSON,
-            "minimumVersion": "$MIN_VERSION",
-            "updated": "$TIMESTAMP"
-          }
-          EOF
-          
-          # Display the updated content
-          echo "Updated status.json:"
-          cat status.json
-          
+          if [ -n "$MESSAGE" ]; then
+            ARGS+=(--message "$MESSAGE")
+          fi
+          if [ -n "$MIN_VERSION" ]; then
+            ARGS+=(--minimum-version "$MIN_VERSION")
+          fi
+
+          # Fails, leaving status.json untouched, if any key would be lost.
+          python3 scripts/set_status.py status.json "${ARGS[@]}"
+
+          echo "Diff:"
+          git diff -- status.json
+
       - name: Commit and push changes
+        env:
+          MAINTENANCE: ${{ github.event.inputs.maintenance }}
+          MIN_VERSION: ${{ github.event.inputs.minimumVersion }}
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add status.json
-          git commit -m "Update status: maintenance=${{ github.event.inputs.maintenance }}, version=${{ github.event.inputs.minimumVersion }}"
+          git commit -m "Update status: maintenance=${MAINTENANCE}, minimumVersion=${MIN_VERSION:-keep}"
           git push
