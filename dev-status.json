@@ -10,6 +10,8 @@
   "coffeeSubscriptionEnabled": true,
   "coldBrewRecipesEnabled": true,
   "mokaPotRecipesEnabled": true,
+  "batchBrewRecipesEnabled": true,
+  "aeroPressRecipesEnabled": true,
   "switchStepsEnabled": true,
   "bagLevelsEnabled": true,
   "gearTagsEnabled": true,
